@@ -1,0 +1,472 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车 | 小森的数字空间</title><meta name="author" content="小森"><meta name="copyright" content="小森"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0a0e1a"><meta name="description" content="折腾一晚上把 19 万条 DNS 拦截规则跑通了，验收时广告域名返回 0.0.0.0——看着是成功了。接下来四十分钟，我把这个&quot;对&quot;的结论翻案了三次：凶手既不是我想的那个代理软件，也不是&quot;根本没参与的陪跑&quot;。本文给出 fake-ip 机制的原理、归因三步法，以及一套带阴性对照的 DNS 拦截验收脚本。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车">
+<meta property="og:url" content="https://sanshisanfight.github.io/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/index.html">
+<meta property="og:site_name" content="小森的数字空间">
+<meta property="og:description" content="折腾一晚上把 19 万条 DNS 拦截规则跑通了，验收时广告域名返回 0.0.0.0——看着是成功了。接下来四十分钟，我把这个&quot;对&quot;的结论翻案了三次：凶手既不是我想的那个代理软件，也不是&quot;根本没参与的陪跑&quot;。本文给出 fake-ip 机制的原理、归因三步法，以及一套带阴性对照的 DNS 拦截验收脚本。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png">
+<meta property="article:published_time" content="2026-11-25T15:20:00.000Z">
+<meta property="article:modified_time" content="2026-11-25T15:06:25.288Z">
+<meta property="article:author" content="小森">
+<meta property="article:tag" content="运维实战">
+<meta property="article:tag" content="阴性对照">
+<meta property="article:tag" content="验收方法论">
+<meta property="article:tag" content="故障复盘">
+<meta property="article:tag" content="DNS">
+<meta property="article:tag" content="旁路由">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车",
+  "url": "https://sanshisanfight.github.io/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/",
+  "image": "https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png",
+  "datePublished": "2026-11-25T15:20:00.000Z",
+  "dateModified": "2026-11-25T15:06:25.288Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "小森",
+      "url": "https://sanshisanfight.github.io"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://sanshisanfight.github.io/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//fonts.googleapis.com" crossorigin=""/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0a0e1a')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" media="print" onload="this.media='all'"><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":500,"highlightFullpage":false,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/ai-style.css"><meta name="generator" content="Hexo 7.3.0"><link rel="alternate" href="/atom.xml" title="小森的数字空间" type="application/atom+xml">
+</head><body><div id="loading-box"><div class="loading-left-bg"></div><div class="loading-right-bg"></div><div class="spinner-box"><div class="configure-border-1"><div class="configure-core"></div></div><div class="configure-border-2"><div class="configure-core"></div></div><div class="loading-word">加载中...</div></div></div><script>(()=>{
+  const $loadingBox = document.getElementById('loading-box')
+  const $body = document.body
+  const preloader = {
+    endLoading: () => {
+      if ($loadingBox.classList.contains('loaded')) return
+      $body.style.overflow = ''
+      $loadingBox.classList.add('loaded')
+    },
+    initLoading: () => {
+      $body.style.overflow = 'hidden'
+      $loadingBox.classList.remove('loaded')
+    }
+  }
+
+  preloader.initLoading()
+
+  if (document.readyState === 'complete') {
+    preloader.endLoading()
+  } else {
+    window.addEventListener('load', preloader.endLoading)
+    document.addEventListener('DOMContentLoaded', preloader.endLoading)
+    // Add timeout protection: force end after 7 seconds
+    setTimeout(preloader.endLoading, 7000)
+  }
+
+  if (false) {
+    btf.addGlobalFn('pjaxSend', preloader.initLoading, 'preloader_init')
+    btf.addGlobalFn('pjaxComplete', preloader.endLoading, 'preloader_end')
+  }
+})()</script><div id="web_bg" style="background-color: #0a0e1a;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">37</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">107</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">7</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/%E9%A6%96"><span> 0</span></a></div><div class="menus_item"><a class="site-page" href="/%E9%A1%B5"><span> 1</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 2</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 3</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 4</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 5</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 6</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 7</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 8</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 9</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 10</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 11</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 12</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 13</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 14</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 15</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 16</span></a></div><div class="menus_item"><a class="site-page" href="/m"><span> 17</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 18</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 19</span></a></div><div class="menus_item"><a class="site-page" href="/%E6%A0%87"><span> 20</span></a></div><div class="menus_item"><a class="site-page" href="/%E7%AD%BE"><span> 21</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 22</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 23</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 24</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 25</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 26</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 27</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 28</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 29</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 30</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 31</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 32</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 33</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 34</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 35</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 36</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 37</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 38</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 39</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 40</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 41</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 42</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 43</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 44</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%88%86"><span> 45</span></a></div><div class="menus_item"><a class="site-page" href="/%E7%B1%BB"><span> 46</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 47</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 48</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 49</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 50</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 51</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 52</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 53</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 54</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 55</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 56</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 57</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 58</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 59</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 60</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 61</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 62</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 63</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 64</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 65</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 66</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 67</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 68</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 69</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 70</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 71</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 72</span></a></div><div class="menus_item"><a class="site-page" href="/l"><span> 73</span></a></div><div class="menus_item"><a class="site-page" href="/d"><span> 74</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 75</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 76</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 77</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 78</span></a></div><div class="menus_item"><a class="site-page" href="/p"><span> 79</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 80</span></a></div><div class="menus_item"><a class="site-page" href="/n"><span> 81</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 82</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%BD%92"><span> 83</span></a></div><div class="menus_item"><a class="site-page" href="/%E6%A1%A3"><span> 84</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 85</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 86</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 87</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 88</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 89</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 90</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 91</span></a></div><div class="menus_item"><a class="site-page" href="/v"><span> 92</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 93</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 94</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 95</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 96</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 97</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 98</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 99</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 100</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 101</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 102</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 103</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 104</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 105</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 106</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 107</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 108</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 109</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 110</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 111</span></a></div><div class="menus_item"><a class="site-page" href="/v"><span> 112</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 113</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 114</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%85%B3"><span> 115</span></a></div><div class="menus_item"><a class="site-page" href="/%E4%BA%8E"><span> 116</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 117</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 118</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 119</span></a></div><div class="menus_item"><a class="site-page" href="/b"><span> 120</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 121</span></a></div><div class="menus_item"><a class="site-page" href="/u"><span> 122</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 123</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 124</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 125</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 126</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 127</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 128</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 129</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 130</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 131</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 132</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 133</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 134</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 135</span></a></div><div class="menus_item"><a class="site-page" href="/u"><span> 136</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 137</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 138</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 139</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">小森的数字空间</span></a><a class="nav-page-title" href="/"><span class="site-name">【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/%E9%A6%96"><span> 0</span></a></div><div class="menus_item"><a class="site-page" href="/%E9%A1%B5"><span> 1</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 2</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 3</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 4</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 5</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 6</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 7</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 8</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 9</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 10</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 11</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 12</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 13</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 14</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 15</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 16</span></a></div><div class="menus_item"><a class="site-page" href="/m"><span> 17</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 18</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 19</span></a></div><div class="menus_item"><a class="site-page" href="/%E6%A0%87"><span> 20</span></a></div><div class="menus_item"><a class="site-page" href="/%E7%AD%BE"><span> 21</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 22</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 23</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 24</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 25</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 26</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 27</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 28</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 29</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 30</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 31</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 32</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 33</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 34</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 35</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 36</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 37</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 38</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 39</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 40</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 41</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 42</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 43</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 44</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%88%86"><span> 45</span></a></div><div class="menus_item"><a class="site-page" href="/%E7%B1%BB"><span> 46</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 47</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 48</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 49</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 50</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 51</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 52</span></a></div><div class="menus_item"><a class="site-page" href="/g"><span> 53</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 54</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 55</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 56</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 57</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 58</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 59</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 60</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 61</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 62</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 63</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 64</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 65</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 66</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 67</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 68</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 69</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 70</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 71</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 72</span></a></div><div class="menus_item"><a class="site-page" href="/l"><span> 73</span></a></div><div class="menus_item"><a class="site-page" href="/d"><span> 74</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 75</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 76</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 77</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 78</span></a></div><div class="menus_item"><a class="site-page" href="/p"><span> 79</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 80</span></a></div><div class="menus_item"><a class="site-page" href="/n"><span> 81</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 82</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%BD%92"><span> 83</span></a></div><div class="menus_item"><a class="site-page" href="/%E6%A1%A3"><span> 84</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 85</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 86</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 87</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 88</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 89</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 90</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 91</span></a></div><div class="menus_item"><a class="site-page" href="/v"><span> 92</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 93</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 94</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 95</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 96</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 97</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 98</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 99</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 100</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 101</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 102</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 103</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 104</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 105</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 106</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 107</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 108</span></a></div><div class="menus_item"><a class="site-page" href="/c"><span> 109</span></a></div><div class="menus_item"><a class="site-page" href="/h"><span> 110</span></a></div><div class="menus_item"><a class="site-page" href="/i"><span> 111</span></a></div><div class="menus_item"><a class="site-page" href="/v"><span> 112</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 113</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 114</span></a></div><div class="menus_item"><a class="site-page" href="/%E5%85%B3"><span> 115</span></a></div><div class="menus_item"><a class="site-page" href="/%E4%BA%8E"><span> 116</span></a></div><div class="menus_item"><a class="site-page" href="/:"><span> 117</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 118</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 119</span></a></div><div class="menus_item"><a class="site-page" href="/b"><span> 120</span></a></div><div class="menus_item"><a class="site-page" href="/o"><span> 121</span></a></div><div class="menus_item"><a class="site-page" href="/u"><span> 122</span></a></div><div class="menus_item"><a class="site-page" href="/t"><span> 123</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 124</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 125</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 126</span></a></div><div class="menus_item"><a class="site-page" href="/%7C"><span> 127</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 128</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 129</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 130</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 131</span></a></div><div class="menus_item"><a class="site-page" href="/"><span> 132</span></a></div><div class="menus_item"><a class="site-page" href="/f"><span> 133</span></a></div><div class="menus_item"><a class="site-page" href="/a"><span> 134</span></a></div><div class="menus_item"><a class="site-page" href="/-"><span> 135</span></a></div><div class="menus_item"><a class="site-page" href="/u"><span> 136</span></a></div><div class="menus_item"><a class="site-page" href="/s"><span> 137</span></a></div><div class="menus_item"><a class="site-page" href="/e"><span> 138</span></a></div><div class="menus_item"><a class="site-page" href="/r"><span> 139</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-11-25T15:20:00.000Z" title="发表于 2026-11-25 23:20:00">2026-11-25</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-11-25T15:06:25.288Z" title="更新于 2026-11-25 23:06:25">2026-11-25</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E4%BA%91%E5%8E%9F%E7%94%9F%E8%BF%90%E7%BB%B4/">云原生运维</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">4.7k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>17分钟</span></span><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="广告域名返回-0-0-0-0，我却在三套软件里找错了三次凶手"><a href="#广告域名返回-0-0-0-0，我却在三套软件里找错了三次凶手" class="headerlink" title="广告域名返回 0.0.0.0，我却在三套软件里找错了三次凶手"></a>广告域名返回 0.0.0.0，我却在三套软件里找错了三次凶手</h2><p>昨晚我把一台闲置的软路由改成了旁路由，今天顺手把它预装的广告过滤开了起来。</p>
+<p>过程不复杂，但结论来得慢。手工下了 4.7MB 的广告域名清单，转成 DNS 拦截格式，一共 <strong>193,745 条规则</strong>，重启验证全部生效：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">doubleclick.net        → 0.0.0.0     ✅ 拦住</span><br><span class="line">adservice.google.com   → 0.0.0.0     ✅ 拦住</span><br><span class="line">baidu.com              → 220.181.38.150  ✅ 正常</span><br></pre></td></tr></table></figure>
+
+<p>然后用户说：”本机已经改了。”</p>
+<p>意思是客户端侧的 DNS 也指到这台旁路由了，让我验收一下。</p>
+<p>我验的第一件事很简单——查一下广告域名还拦不拦。</p>
+<p><strong>拦了。返回 0.0.0.0。</strong></p>
+<p>按理说到这儿就完了。但我顺手看了眼 <code>ipconfig /all</code>，发现系统首选 DNS 是 <code>198.18.0.1</code>。</p>
+<p>这个地址我熟——<code>198.18.0.0/15</code> 是 RFC 2544 的保留测试段，主流代理软件拿它做 fake-ip 网关是标准做法。于是我当场给出了第一个结论：</p>
+<blockquote>
+<p><strong>“广告确实被拦了，但这功劳是代理软件的，旁路由只是陪跑。DNS 是按顺序问的，代理秒回，你那个旁路由一整天都不会被调用一次。”</strong></p>
+</blockquote>
+<p>写完这句话我又觉得不对劲，说了句”再看看”。</p>
+<p><strong>这一看，看了四十分钟，连翻三次车。</strong></p>
+<hr>
+<h2 id="第一轮：真凶是代理软件的-fake-ip（错）"><a href="#第一轮：真凶是代理软件的-fake-ip（错）" class="headerlink" title="第一轮：真凶是代理软件的 fake-ip（错）"></a>第一轮：真凶是代理软件的 fake-ip（错）</h2><p>先说清楚这台机器的网络环境，因为它本身就是后面翻车的根源。</p>
+<p>我的开发机是一台普通 Windows 电脑，但上面叠了<strong>四层网络</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>是什么</th>
+<th>它干了什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>①</td>
+<td>企业 VPN 客户端（虚拟网卡 + 3 个后台进程）</td>
+<td>下发 DNS <code>198.18.0.1</code></td>
+</tr>
+<tr>
+<td>②</td>
+<td>代理客户端 A（GUI 版，独立目录安装）</td>
+<td>出站流量走它</td>
+</tr>
+<tr>
+<td>③</td>
+<td>代理服务 B（系统服务形式，PID 常驻）</td>
+<td>疑似摆设，未见有效动作</td>
+</tr>
+<tr>
+<td>④</td>
+<td>我新改的旁路由（<code>192.168.100.101</code>）</td>
+<td>19.3 万条 DNS 拦截规则</td>
+</tr>
+</tbody></table>
+<p>第一轮我只知道 ① 和 ④。<code>198.18.0.1</code> 是谁给的？我凭先验知识判给了代理客户端 A。</p>
+<p>判断依据看起来还挺充分：</p>
+<ul>
+<li><code>198.18.0.0/15</code> 是公开保留测试段，fake-ip 的标准选择</li>
+<li>客户端 DNS 列表里，旁路由排在 <code>198.18.0.1</code> <strong>后面</strong></li>
+<li>DNS 是按顺序问的，第一个不答才问第二个</li>
+</ul>
+<p>结论：<strong>旁路由根本轮不到。</strong></p>
+<p><strong>这个结论有一半是对的</strong>——“轮不到”这部分被后来的数据推翻了。”真凶是谁”这部分，方向完全错了。</p>
+<hr>
+<h2 id="第二轮：旁路由是纯陪跑，流量压根不经它（也错）"><a href="#第二轮：旁路由是纯陪跑，流量压根不经它（也错）" class="headerlink" title="第二轮：旁路由是纯陪跑，流量压根不经它（也错）"></a>第二轮：旁路由是纯陪跑，流量压根不经它（也错）</h2><p>既然怀疑是路由问题，我去看路由表：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">默认路由（两条）</span><br><span class="line">  以太网   192.168.100.115 → 192.168.100.1    metric 25   ← 优先</span><br><span class="line">  WLAN     192.168.100.218 → 192.168.100.101  metric 30   ← 备胎</span><br></pre></td></tr></table></figure>
+
+<p>主力流量走以太网、默认网关是主路由 <code>.1</code>，<strong>不经过旁路由</strong>。加上 WiFi 那张卡上的网关和 DHCP 服务器都还写着旁路由 <code>.101</code>——那是旧租约还没到期（12 小时租期）。</p>
+<p>第二次结论：</p>
+<blockquote>
+<p><strong>“流量压根不经旁路由，它就是个纯摆件。你看到的广告拦截，功劳是代理软件的。”</strong></p>
+</blockquote>
+<p>看起来更完整了。两条独立证据（DNS 顺序 + 路由表）指向同一个结论。</p>
+<p><strong>但我这次学乖了，没有马上签字。</strong></p>
+<p>因为前一天的教训还热着：那次改完 DHCP 配置，<code>uci show</code> 显示 <code>ignore</code>、端口也确实关了，<strong>一 reboot 服务又活了</strong>。判据不是”配置接口读出来是对的”，是<strong>生成配置 + 一次 reboot</strong>。</p>
+<p>同理，这里我不该信路由表的推断，<strong>得看真实流量</strong>。</p>
+<p>旁路由上就有 conntrack，直接查：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 查所有去往 DNS 端口的连接跟踪记录</span></span><br><span class="line">conntrack -L -p udp 2&gt;/dev/null | grep <span class="string">&#x27;:53&#x27;</span> | <span class="built_in">head</span> -20</span><br></pre></td></tr></table></figure>
+
+<p>输出里赫然躺着：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">udp  src 192.168.100.115  dst 192.168.100.101  sport 54321  dport 53</span><br></pre></td></tr></table></figure>
+
+<p>数了一下，<strong>84 条</strong>。</p>
+<p><strong><code>.101</code> 一直在被问。</strong> 我上一轮那句”一整天都不会被调用一次”，被自己的数据当场打脸。</p>
+<p>注意这里的教训：<strong>路由表描述的是”默认走哪”，conntrack 描述的是”实际走了哪”。</strong> 想判断某个主机有没有真的和某台设备通信，永远看后者。</p>
+<hr>
+<h2 id="第三轮：那流量到底是谁的（还是错）"><a href="#第三轮：那流量到底是谁的（还是错）" class="headerlink" title="第三轮：那流量到底是谁的（还是错）"></a>第三轮：那流量到底是谁的（还是错）</h2><p>既然旁路由确实有流量，那就得搞清楚这些流量是谁发过来的。</p>
+<p>翻 conntrack 全量，发现一批很有规律的连接：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">udp  src 192.168.100.115  dst 203.0.113.90:11000</span><br><span class="line">udp  src 192.168.100.115  dst 203.0.113.90:11800</span><br><span class="line">udp  src 192.168.100.115  dst 203.0.113.90:11849</span><br><span class="line">...</span><br></pre></td></tr></table></figure>
+
+<p>源地址全是本机，目标端口是个连续区间。<strong>而且这些连接在旁路由上是 SNAT 过的</strong>——回程连接的 <code>dst</code> 字段写的是 <code>192.168.100.101</code>。</p>
+<p>这说明：<strong>本机的一部分出站流量，确实是从旁路由转出去的。</strong></p>
+<p>第三次结论：</p>
+<blockquote>
+<p><strong>“好吧，流量确实经过旁路由。但那是代理软件的出站连接偶然路过了它——旁路由是被’蹭’的，不是主力。”</strong></p>
+</blockquote>
+<p>到这一步，我已经把第一轮和第二轮的结论各推翻了一半，改了两次口。</p>
+<p>但最要命的那次翻车还没来。</p>
+<hr>
+<h2 id="真相：四层叠罗汉，我用”IP-段”猜归属连错两次"><a href="#真相：四层叠罗汉，我用”IP-段”猜归属连错两次" class="headerlink" title="真相：四层叠罗汉，我用”IP 段”猜归属连错两次"></a>真相：四层叠罗汉，我用”IP 段”猜归属连错两次</h2><p>最后一件事：<strong><code>198.18.0.1</code> 到底绑在哪张网卡上？</strong></p>
+<p>前两轮我一直靠”这个段像是谁用的”来猜。这次不猜了，走三步定位。</p>
+<h3 id="第-1-步：定位网卡"><a href="#第-1-步：定位网卡" class="headerlink" title="第 1 步：定位网卡"></a>第 1 步：定位网卡</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">export</span> MSYS_NO_PATHCONV=1   <span class="comment"># ← 不加这行，后面的 /all 会被 MSYS 改写</span></span><br><span class="line">ipconfig /all</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>⚠️ 上面这行 <code>export</code> 不是可选的。Git Bash 属于 MSYS 环境，会把 <code>ipconfig /all</code> 里的 <code>/all</code> 当成 POSIX 路径去转换，结果<strong>命令根本没执行</strong>，只打印一段帮助信息。我第一次跑就栽在这——差点拿着空输出继续推理。<br>同一个坑还有 <code>ipconfig /flushdns</code>，也是空跑。</p>
+</blockquote>
+<p>网卡列表里，<code>198.18.0.1</code> 挂在<strong>一张虚拟网卡</strong>上。这张网卡的描述信息直接暴露了宿主软件：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">适配器: 企业 VPN 虚拟网卡</span><br><span class="line">   DNS 服务器:  198.18.0.1</span><br></pre></td></tr></table></figure>
+
+<p>同机还有 3 个对应的后台进程在跑。</p>
+<p><strong>⇒ 真身是企业 VPN 客户端下发的 DNS，不是代理软件的 fake-ip。</strong></p>
+<h3 id="第-2-步：定位进程"><a href="#第-2-步：定位进程" class="headerlink" title="第 2 步：定位进程"></a>第 2 步：定位进程</h3><p>光有网卡还不够，得知道 <code>198.18.0.1</code> 是被谁写进去的、以及那个跑着出站连接的进程到底是谁：</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">Get-CimInstance</span> Win32_Process |</span><br><span class="line">  <span class="built_in">Where-Object</span> &#123; <span class="variable">$_</span>.CommandLine <span class="operator">-like</span> <span class="string">&#x27;*&lt;关键词&gt;*&#x27;</span> &#125; |</span><br><span class="line">  <span class="built_in">Select-Object</span> ProcessId, Name, ExecutablePath |</span><br><span class="line">  <span class="built_in">Format-Table</span> <span class="literal">-AutoSize</span></span><br></pre></td></tr></table></figure>
+
+<p>查下来，PID 48348 根本不是我以为的那个 GUI 代理客户端，而是<strong>另一套代理内核</strong>（单独装在独立软件目录里）；系统服务形式的那个是第三个角色。</p>
+<p><strong>⇒ 这台机器上装了两套代理软件，叠在一起。</strong></p>
+<h3 id="第-3-步：用-conntrack-复核真实流量"><a href="#第-3-步：用-conntrack-复核真实流量" class="headerlink" title="第 3 步：用 conntrack 复核真实流量"></a>第 3 步：用 conntrack 复核真实流量</h3><p>前面查到的 SNAT 连接，源进程就是这套代理内核；<code>.115 → .101:53</code> 的 84 条 DNS 查询则是本机真实查询。</p>
+<p><strong>⇒ 四层叠罗汉，全部对上了。</strong></p>
+<h3 id="三次结论对照"><a href="#三次结论对照" class="headerlink" title="三次结论对照"></a>三次结论对照</h3><table>
+<thead>
+<tr>
+<th>我说过的</th>
+<th>真相</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>198.18.0.1</code> 是代理软件的 fake-ip</td>
+<td>❌ 是<strong>企业 VPN 客户端</strong>下发的 DNS</td>
+</tr>
+<tr>
+<td>旁路由排在后面，永远轮不到</td>
+<td>❌ conntrack 里 <strong>84 条</strong> <code>.115 → .101:53</code> 真实查询</td>
+</tr>
+<tr>
+<td>流量压根不经旁路由</td>
+<td>❌ 代理内核的出站连接经旁路由 <strong>SNAT</strong></td>
+</tr>
+</tbody></table>
+<p><strong>错的不是结论，是找凶手的过程。</strong></p>
+<p>有意思的是最终结论反而更稳了：广告域名在 VPN 的 DNS 和旁路由上<strong>都</strong>返回 <code>0.0.0.0</code>，正常域名两边都通。旁路由的清单完好、DHCP 关着、租约清零、确实有真实查询进来——<strong>拦截确实生效，旁路由确实参与了</strong>。</p>
+<p>只是我前面两次签的结论，方向都是错的。</p>
+<hr>
+<h2 id="根因：fake-ip-机制为什么能骗过你的排查"><a href="#根因：fake-ip-机制为什么能骗过你的排查" class="headerlink" title="根因：fake-ip 机制为什么能骗过你的排查"></a>根因：fake-ip 机制为什么能骗过你的排查</h2><h3 id="fake-ip-在干什么"><a href="#fake-ip-在干什么" class="headerlink" title="fake-ip 在干什么"></a>fake-ip 在干什么</h3><p>代理软件 &#x2F; 企业 VPN 的 DNS 劫持常用 <code>198.18.0.0/15</code>（RFC 2544 保留段）做 fake-ip 网关。</p>
+<p>它<strong>根本不真正做 DNS 解析</strong>。它的做法是：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">你问 example.com</span><br><span class="line">   ↓</span><br><span class="line">fake-ip 网关不看真实解析，直接给一个「假 IP」——比如 198.18.0.1</span><br><span class="line">   ↓</span><br><span class="line">本地代理凭这个假 IP 识别出「这是 example.com 的连接」，决定走哪条线路</span><br></pre></td></tr></table></figure>
+
+<p>关键点：<strong>它对每一个域名都给同样的假 IP。</strong></p>
+<p>这带来一个非常恶劣的副作用——</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">问 doubleclick.net  → 198.18.0.1</span><br><span class="line">问 baidu.com        → 198.18.0.1</span><br><span class="line">问 localhost         → 198.18.0.1</span><br></pre></td></tr></table></figure>
+
+<p><strong>全世界的域名长得一模一样。</strong></p>
+<p>于是你用系统默认 DNS 做任何”谁拦了广告”的判断，都是在拿一把没有刻度的尺子量东西。</p>
+<h3 id="由此推出三条硬结论"><a href="#由此推出三条硬结论" class="headerlink" title="由此推出三条硬结论"></a>由此推出三条硬结论</h3><ol>
+<li><strong>用系统默认 DNS 测「谁拦了广告」必然无效</strong>——广告域名和正常域名返回一模一样，看不出任何差别。</li>
+<li><strong>「广告域名返回 0.0.0.0」这个现象，不能单独证明是你的规则生效的</strong>——它可能来自任何一层。</li>
+<li><strong>归因必须看「DNS 服务器地址 + 真实连接跟踪」，绝不能看 IP 段像谁。</strong></li>
+</ol>
+<h3 id="为什么我会连错两次"><a href="#为什么我会连错两次" class="headerlink" title="为什么我会连错两次"></a>为什么我会连错两次</h3><p>因为我在用「先验知识」代替「证据」。</p>
+<p><code>198.18</code> 是代理常用段 → 这是常识。但常识在这儿是<strong>反模式</strong>：这个段是被多个软件<strong>共用</strong>的。看到一个地址落在某个段里，只能说明它”可能是”，不能说明它”是”。</p>
+<blockquote>
+<p>⭐⭐⭐ <strong>一个 IP 段被多个软件共用时，禁止用「段」猜归属。</strong><br>判据固定三步：<strong>网卡 → 进程路径 → conntrack 真实流量</strong>。<br>凭段猜软件，可靠性约等于看车牌猜车主。</p>
+</blockquote>
+<hr>
+<h2 id="解决方式：两条铁律-一段可复制的验收脚本"><a href="#解决方式：两条铁律-一段可复制的验收脚本" class="headerlink" title="解决方式：两条铁律 + 一段可复制的验收脚本"></a>解决方式：两条铁律 + 一段可复制的验收脚本</h2><h3 id="铁律一：测拦截必须显式指定-DNS-服务器"><a href="#铁律一：测拦截必须显式指定-DNS-服务器" class="headerlink" title="铁律一：测拦截必须显式指定 DNS 服务器"></a>铁律一：测拦截必须显式指定 DNS 服务器</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># ✅ 测旁路由：显式指定</span></span><br><span class="line">nslookup doubleclick.net 192.168.100.101</span><br><span class="line">nslookup baidu.com       192.168.100.101</span><br><span class="line"></span><br><span class="line"><span class="comment"># ❌ 测的是系统默认 DNS（这里是企业 VPN 的 fake-ip），全部返回 198.18.0.1</span></span><br><span class="line">nslookup doubleclick.net</span><br></pre></td></tr></table></figure>
+
+<p>这两个 DNS 的实测对照，直接说明问题：</p>
+<table>
+<thead>
+<tr>
+<th>域名</th>
+<th>企业 VPN DNS <code>198.18.0.1</code></th>
+<th>旁路由 <code>192.168.100.101</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>doubleclick.net</code></td>
+<td><code>198.18.0.1</code></td>
+<td><strong><code>0.0.0.0</code></strong>（拦）</td>
+</tr>
+<tr>
+<td><code>adservice.google.com</code></td>
+<td><code>198.18.0.1</code></td>
+<td><strong><code>0.0.0.0</code></strong>（拦）</td>
+</tr>
+<tr>
+<td><code>pagead2.googlesyndication.com</code></td>
+<td><code>198.18.0.1</code></td>
+<td><strong><code>0.0.0.0</code></strong>（拦）</td>
+</tr>
+<tr>
+<td><code>baidu.com</code></td>
+<td><code>198.18.0.1</code></td>
+<td><code>220.181.38.150</code>（正常）</td>
+</tr>
+</tbody></table>
+<p>左边那一列所有域名一模一样 —— 这就是”用默认 DNS 测等于没测”的直观样子。</p>
+<h3 id="铁律二：必须带阴性对照"><a href="#铁律二：必须带阴性对照" class="headerlink" title="铁律二：必须带阴性对照"></a>铁律二：必须带阴性对照</h3><p>只有上面那三行广告域名是不够的。</p>
+<p>假想某天 DNS 彻底坏了、或者被配置成把所有域名都劫持成 <code>0.0.0.0</code>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">doubleclick.net  → 0.0.0.0    ✅ 通过</span><br><span class="line">adservice.google.com → 0.0.0.0 ✅ 通过</span><br></pre></td></tr></table></figure>
+
+<p><strong>A 组 100% 全绿，而你以为自己拦截成功，实际是全网瘫痪。</strong></p>
+<p>所以测试里必须有第二组——<strong>预期不该被拦的域名，必须拿到真实 IP</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>域名</th>
+<th>期望</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>A</strong></td>
+<td><code>doubleclick.net</code> 等 4 个</td>
+<td><code>0.0.0.0</code></td>
+<td>证明拦住了</td>
+</tr>
+<tr>
+<td><strong>B</strong></td>
+<td><code>googlesyndication.com</code> &#x2F; <code>baidu.com</code> &#x2F; <code>qq.com</code></td>
+<td>真实 IP，<strong>且 ≠ <code>198.18.0.1</code></strong></td>
+<td><strong>证明测试器自己没坏</strong></td>
+</tr>
+</tbody></table>
+<p>B 组拿到的还得是<strong>互不相同</strong>的真实 IP。如果三个正常域名都返回同一个 IP，说明 DNS 又在搞 fake-ip。</p>
+<blockquote>
+<p>这是”信任校验器之前，先拿必然失败的输入测它”这条老铁律的一次干净实战。<br><strong>阴性对照不是凑数，是校验器的自检。</strong></p>
+</blockquote>
+<h3 id="验收脚本（可直接复制运行）"><a href="#验收脚本（可直接复制运行）" class="headerlink" title="验收脚本（可直接复制运行）"></a>验收脚本（可直接复制运行）</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#!/usr/bin/env bash</span></span><br><span class="line"><span class="comment"># ============================================================</span></span><br><span class="line"><span class="comment"># DNS 广告拦截验收脚本</span></span><br><span class="line"><span class="comment">#</span></span><br><span class="line"><span class="comment"># 用法：</span></span><br><span class="line"><span class="comment">#   bash test-adblock.sh                      # 用默认 DNS 192.168.100.101</span></span><br><span class="line"><span class="comment">#   DNS=192.168.100.101 bash test-adblock.sh  # 换一台设备测</span></span><br><span class="line"><span class="comment">#</span></span><br><span class="line"><span class="comment"># 核心原则：</span></span><br><span class="line"><span class="comment">#   ① 必须「指定 DNS 服务器」测，不能用系统默认 DNS</span></span><br><span class="line"><span class="comment">#   ② 必须带「阴性对照」，证明测试器自己没坏</span></span><br><span class="line"><span class="comment"># ============================================================</span></span><br><span class="line"></span><br><span class="line">DNS=<span class="string">&quot;<span class="variable">$&#123;DNS:-192.168.100.101&#125;</span>&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># A 组：广告域名，期望 0.0.0.0</span></span><br><span class="line">ADS=(</span><br><span class="line">  doubleclick.net</span><br><span class="line">  ad.doubleclick.net</span><br><span class="line">  adservice.google.com</span><br><span class="line">  pagead2.googlesyndication.com</span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="comment"># B 组：阴性对照 —— 期望真实 IP，且不是 0.0.0.0、不是 fake-ip</span></span><br><span class="line">CONTROL=(</span><br><span class="line">  googlesyndication.com</span><br><span class="line">  baidu.com</span><br><span class="line">  qq.com</span><br><span class="line">)</span><br><span class="line"></span><br><span class="line"><span class="comment"># 从 nslookup 输出里抠出解析结果（兼容中文/英文 Windows、Linux）</span></span><br><span class="line"><span class="function"><span class="title">resolve</span></span>() &#123;</span><br><span class="line">  <span class="built_in">local</span> name=<span class="string">&quot;<span class="variable">$1</span>&quot;</span> server=<span class="string">&quot;<span class="variable">$2</span>&quot;</span></span><br><span class="line">  nslookup <span class="string">&quot;<span class="variable">$name</span>&quot;</span> <span class="string">&quot;<span class="variable">$server</span>&quot;</span> 2&gt;/dev/null \</span><br><span class="line">    | iconv -f GBK -t UTF-8 2&gt;/dev/null \</span><br><span class="line">    | grep -iE <span class="string">&#x27;^地址|^Address|^Addresses|^IP&#x27;</span> \</span><br><span class="line">    | <span class="built_in">tail</span> -1 | awk <span class="string">&#x27;&#123;print $2&#125;&#x27;</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;测试 DNS: <span class="variable">$DNS</span>&quot;</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;（先清本机缓存，防止旧结果骗人）&quot;</span></span><br><span class="line">ipconfig.exe /flushdns &gt;/dev/null 2&gt;&amp;1 || <span class="literal">true</span></span><br><span class="line"><span class="built_in">echo</span></span><br><span class="line"></span><br><span class="line">pass=0; fail=0</span><br><span class="line"></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;=== A 组：广告域名，期望 0.0.0.0 ===&quot;</span></span><br><span class="line"><span class="keyword">for</span> d <span class="keyword">in</span> <span class="string">&quot;<span class="variable">$&#123;ADS[@]&#125;</span>&quot;</span>; <span class="keyword">do</span></span><br><span class="line">  ip=$(resolve <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$DNS</span>&quot;</span>)</span><br><span class="line">  <span class="keyword">if</span> [ <span class="string">&quot;<span class="variable">$ip</span>&quot;</span> = <span class="string">&quot;0.0.0.0&quot;</span> ]; <span class="keyword">then</span></span><br><span class="line">    <span class="built_in">printf</span> <span class="string">&quot;  ✅ %-36s → %s\n&quot;</span> <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$ip</span>&quot;</span>; pass=$((pass+<span class="number">1</span>))</span><br><span class="line">  <span class="keyword">else</span></span><br><span class="line">    <span class="built_in">printf</span> <span class="string">&quot;  ❌ %-36s → %s（没拦住）\n&quot;</span> <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$&#123;ip:-无应答&#125;</span>&quot;</span>; fail=$((fail+<span class="number">1</span>))</span><br><span class="line">  <span class="keyword">fi</span></span><br><span class="line"><span class="keyword">done</span></span><br><span class="line"></span><br><span class="line"><span class="built_in">echo</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;=== B 组：阴性对照，期望真实 IP（不是 0.0.0.0、不是同一个假 IP）===&quot;</span></span><br><span class="line"><span class="keyword">for</span> d <span class="keyword">in</span> <span class="string">&quot;<span class="variable">$&#123;CONTROL[@]&#125;</span>&quot;</span>; <span class="keyword">do</span></span><br><span class="line">  ip=$(resolve <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$DNS</span>&quot;</span>)</span><br><span class="line">  <span class="keyword">if</span> [ -n <span class="string">&quot;<span class="variable">$ip</span>&quot;</span> ] &amp;&amp; [ <span class="string">&quot;<span class="variable">$ip</span>&quot;</span> != <span class="string">&quot;0.0.0.0&quot;</span> ] &amp;&amp; [ <span class="string">&quot;<span class="variable">$ip</span>&quot;</span> != <span class="string">&quot;198.18.0.1&quot;</span> ]; <span class="keyword">then</span></span><br><span class="line">    <span class="built_in">printf</span> <span class="string">&quot;  ✅ %-36s → %s\n&quot;</span> <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$ip</span>&quot;</span>; pass=$((pass+<span class="number">1</span>))</span><br><span class="line">  <span class="keyword">else</span></span><br><span class="line">    <span class="built_in">printf</span> <span class="string">&quot;  ❌ %-36s → %s（误杀/假绿）\n&quot;</span> <span class="string">&quot;<span class="variable">$d</span>&quot;</span> <span class="string">&quot;<span class="variable">$&#123;ip:-无应答&#125;</span>&quot;</span>; fail=$((fail+<span class="number">1</span>))</span><br><span class="line">  <span class="keyword">fi</span></span><br><span class="line"><span class="keyword">done</span></span><br><span class="line"></span><br><span class="line"><span class="built_in">echo</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;============================================&quot;</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;结果：通过 <span class="variable">$pass</span> / 失败 <span class="variable">$fail</span>&quot;</span></span><br><span class="line"><span class="keyword">if</span> [ <span class="string">&quot;<span class="variable">$fail</span>&quot;</span> -eq 0 ]; <span class="keyword">then</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;✅ 广告拦截生效，且阴性对照证明测试器可信&quot;</span></span><br><span class="line"><span class="keyword">else</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;❌ 有失败项，按下面排查：&quot;</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;   - A 组没拦 → 清单没加载：ssh &lt;旁路由&gt; &#x27;wc -l /tmp/dnsmasq.d/adb_list.overall&#x27;&quot;</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;   - B 组误杀 → 清单过宽或 DNS 指向错误，检查 nslookup 显示的服务器地址&quot;</span></span><br><span class="line"><span class="keyword">fi</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;============================================&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p>实跑结果 <strong>7&#x2F;7 全绿</strong>：4 个广告域名全部返回 <code>0.0.0.0</code>，3 个正常域名全部拿到真实 IP。</p>
+<h3 id="顺带记一笔：清单是怎么搞定的"><a href="#顺带记一笔：清单是怎么搞定的" class="headerlink" title="顺带记一笔：清单是怎么搞定的"></a>顺带记一笔：清单是怎么搞定的</h3><p>这台软路由预装的广告过滤工具，看着是开着的，实际从没生效过——<strong>两个组件互相指着对方，谁也不干活</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">adblock   enabled=1   blocked_domains=0   last_run=-     ← 从没成功跑过</span><br><span class="line">smartdns enabled=0   no instances                          ← 根本没起</span><br><span class="line">adblock 的后端却指向 smartdns                            ← 摆件互指</span><br></pre></td></tr></table></figure>
+
+<p>改成走 dnsmasq 后端（dnsmasq 本来就在做 DNS，最干净）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># adblock 改用 dnsmasq 后端</span></span><br><span class="line">uci <span class="built_in">set</span> adblock.global.adb_dns=<span class="string">&#x27;dnsmasq&#x27;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 告诉 dnsmasq 去哪儿读拦截清单</span></span><br><span class="line">uci add_list dhcp.@dnsmasq[0].confdir=<span class="string">&#x27;/tmp/dnsmasq.d&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>然后卡在了下载上，这里有个<strong>很典型的假绿</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">curl -sI https://example/filter.txt     <span class="comment"># → HTTP 200，看着源站没问题</span></span><br></pre></td></tr></table></figure>
+
+<p><strong><code>-I</code> 发的是 HEAD 请求，不下载正文。</strong> 200 只证明”这个 URL 活着”，不证明”你能下完”。</p>
+<p>实测一下真实速度：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">curl -s -o /dev/null -w <span class="string">&#x27;size=%&#123;size_download&#125; speed=%&#123;speed_download&#125;\n&#x27;</span> &lt;feed-url&gt;</span><br><span class="line"><span class="comment"># size=4718592 speed=19456        ← 4.7MB，只有 19KB/s</span></span><br></pre></td></tr></table></figure>
+
+<p><code>4718592 / 19456 ≈ 243 秒</code> —— <strong>要 4 分钟</strong>。而那个工具的重试上限是 <code>--retry-max-time 80</code>（80 秒）。于是：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">下载 80 秒 → 超时 → 重试 → 再 80 秒 → ……</span><br><span class="line">同时堆出 4~5 个下载进程互相抢锁</span><br><span class="line">最终清单文件始终是 0 字节</span><br></pre></td></tr></table></figure>
+
+<p><strong>这不是配置错，是链路慢 + 工具超时太短。</strong> 顺带还有个连带的坑：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">pkill -f <span class="string">&#x27;adblock.sh&#x27;</span>      <span class="comment"># ❌ 杀不掉</span></span><br></pre></td></tr></table></figure>
+
+<p>模式串匹配到了<strong>自己这条 SSH 命令行</strong>（命令行里就含 <code>adblock.sh</code>），于是要么杀不掉、要么把自己也杀了。正确写法是取精确 PID：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ps | awk <span class="string">&#x27;/[a]dblock\.sh/ &#123;print $1&#125;&#x27;</span> | xargs -r <span class="built_in">kill</span></span><br></pre></td></tr></table></figure>
+
+<p>最终解法是<strong>绕开它的下载器</strong>：手工长超时把清单下全，转成 dnsmasq 格式，写进清单目录：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># AdGuard 标准格式： ||domain^</span></span><br><span class="line"><span class="comment"># dnsmasq 格式：      address=/domain/0.0.0.0</span></span><br><span class="line">grep -E <span class="string">&#x27;^\|\|[^*]+&#x27;</span> adguard.txt \</span><br><span class="line">  | sed -E <span class="string">&#x27;s/^\|\|([^\/^]+)\^?.*/\1/&#x27;</span> \</span><br><span class="line">  | grep -vE <span class="string">&#x27;\*&#x27;</span> \</span><br><span class="line">  | <span class="built_in">sort</span> -u \</span><br><span class="line">  | awk <span class="string">&#x27;&#123;print &quot;address=/&quot; $0 &quot;/0.0.0.0&quot;&#125;&#x27;</span> \</span><br><span class="line">  &gt; /tmp/dnsmasq.d/adb_list.overall</span><br><span class="line"></span><br><span class="line"><span class="built_in">wc</span> -l /tmp/dnsmasq.d/adb_list.overall      <span class="comment"># → 193745</span></span><br></pre></td></tr></table></figure>
+
+<p>因为清单在 <code>/tmp</code> 里重启会丢，再加一层持久化 + 开机恢复：</p>
+<figure class="highlight sh"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#!/bin/sh</span></span><br><span class="line"><span class="comment"># /etc/adblock-persist/restore.sh</span></span><br><span class="line"><span class="built_in">mkdir</span> -p /tmp/dnsmasq.d</span><br><span class="line"><span class="built_in">cp</span> /etc/adblock-persist/adb_list.overall /tmp/dnsmasq.d/</span><br><span class="line">/etc/init.d/dnsmasq restart</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight sh"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># /etc/rc.local 末尾</span></span><br><span class="line">/etc/adblock-persist/restore.sh</span><br></pre></td></tr></table></figure>
+
+<p>⚠️ 同时要<strong>禁用那个工具的自启动</strong>——它重启时会把清单覆盖回空的。</p>
+<hr>
+<h2 id="复盘与延伸：这类坑以后怎么避免"><a href="#复盘与延伸：这类坑以后怎么避免" class="headerlink" title="复盘与延伸：这类坑以后怎么避免"></a>复盘与延伸：这类坑以后怎么避免</h2><h3 id="1-“结果对了”不等于”过程对了”，签字前看证据链"><a href="#1-“结果对了”不等于”过程对了”，签字前看证据链" class="headerlink" title="1. “结果对了”不等于”过程对了”，签字前看证据链"></a>1. “结果对了”不等于”过程对了”，签字前看证据链</h3><p>我这次的结论最后是<strong>对的</strong>（拦住了，旁路由确实参与）。但如果第三轮我就签字，签的是一个”方向全错”的推导过程。</p>
+<p><strong>下次遇到”现象符合预期”，多问一句：我是怎么知道的？</strong> 如果答案是”因为这个 IP 段像 X 干的”，那就还没知道。</p>
+<h3 id="2-凡是”这玩意装了就该能用”的组件，先查它到底跑起来没有"><a href="#2-凡是”这玩意装了就该能用”的组件，先查它到底跑起来没有" class="headerlink" title="2. 凡是”这玩意装了就该能用”的组件，先查它到底跑起来没有"></a>2. 凡是”这玩意装了就该能用”的组件，先查它到底跑起来没有</h3><p>那台软路由上 adblock 显示 <code>enabled=1</code>，看起来一切正常，实际 <code>blocked_domains=0</code>、<code>last_run=-</code>。</p>
+<p><strong>配置里的”启用”和运行态的”生效”是两回事</strong>，中间隔着后端选择、下载、超时、锁、加载顺序一整条链。</p>
+<h3 id="3-验收脚本必须自带”阴性对照”"><a href="#3-验收脚本必须自带”阴性对照”" class="headerlink" title="3. 验收脚本必须自带”阴性对照”"></a>3. 验收脚本必须自带”阴性对照”</h3><p>这是本文最容易被忽略、但复用价值最高的一条。</p>
+<blockquote>
+<p>只要你的测试只包含”预期成功”的用例，它就<strong>无法区分「真的成功」和「全都一样地错」</strong>。</p>
+</blockquote>
+<p>DNS 拦截、监控 up、备份有效性、证书过期检查、权限校验——所有”验证某个东西生效”的场景都适用。</p>
+<h3 id="4-看真实流量，别看配置推断"><a href="#4-看真实流量，别看配置推断" class="headerlink" title="4. 看真实流量，别看配置推断"></a>4. 看真实流量，别看配置推断</h3><p>路由表说”默认走哪”，conntrack 说”实际走了哪”。<strong>判断两台主机之间有没有真的通信，永远看后者。</strong></p>
+<hr>
+<h2 id="今日收获"><a href="#今日收获" class="headerlink" title="今日收获"></a>今日收获</h2><ol>
+<li><p>⭐⭐⭐ <strong>一个 IP 段被多个软件共用时，禁止用「段」猜归属。</strong> 归因固定走三步：<strong>网卡 → 进程路径 → conntrack 真实流量</strong>。今天我在这条上连错两次，全因为拿”这是代理软件常用段”当证据。</p>
+</li>
+<li><p>⭐⭐ <strong>验收必须自带阴性对照。</strong> 只测”预期该成功”的用例，你分不清「真成功」和「全都一样地错」。先拿必然失败的输入测你的校验器，再信它。</p>
+</li>
+<li><p>⭐⭐ <strong><code>curl -sI</code> 测出 200 不等于”能下下来”。</strong> HEAD 不下载正文。要用 <code>-w &#39;%&#123;speed_download&#125;&#39;</code> 测真实速度，再算 <code>大小 ÷ 速度</code> 是否小于工具的超时上限——<strong>超时上限比源站可用性更常是真正的元凶</strong>。</p>
+</li>
+</ol>
+<hr>
+<blockquote>
+<p>整个晚上最值得记的一句，不是某个命令，是这个：<br><strong>找到真凶和得到正确答案，是两件事。</strong><br>今天我答案是对的，过程错了三次。运气好这次没出事——但下次同样的推导，运气不一定还在。</p>
+</blockquote>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://sanshisanfight.github.io">小森</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://sanshisanfight.github.io/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/">https://sanshisanfight.github.io/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://sanshisanfight.github.io" target="_blank">小森的数字空间</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98/">运维实战</a><a class="post-meta__tags" href="/tags/%E9%98%B4%E6%80%A7%E5%AF%B9%E7%85%A7/">阴性对照</a><a class="post-meta__tags" href="/tags/%E9%AA%8C%E6%94%B6%E6%96%B9%E6%B3%95%E8%AE%BA/">验收方法论</a><a class="post-meta__tags" href="/tags/%E6%95%85%E9%9A%9C%E5%A4%8D%E7%9B%98/">故障复盘</a><a class="post-meta__tags" href="/tags/DNS/">DNS</a><a class="post-meta__tags" href="/tags/%E6%97%81%E8%B7%AF%E7%94%B1/">旁路由</a></div><div class="post-share"><div class="social-share" data-image="https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/23/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-23-DB%E8%AE%B0%E4%BA%869%E6%AC%A1%E6%88%90%E5%8A%9F%E5%AE%9E%E9%99%850%E4%BB%BD%E6%97%A5%E6%8A%A5%EF%BC%9A%E8%87%AA%E5%8A%A8%E5%8C%96%E7%8A%B6%E6%80%81%E5%AD%97%E6%AE%B5%E7%9A%84%E4%B8%89%E7%A7%8D%E8%B0%8E/" title="【运维实战】DB 记了 9 次&quot;成功&quot;，实际 0 份日报：自动化状态字段的三种谎"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">【运维实战】DB 记了 9 次"成功"，实际 0 份日报：自动化状态字段的三种谎</div></div><div class="info-2"><div class="info-item-1">14 天跑下来，状态表里有 9 天写着”成功”，实际一份都没生成我有一条定时任务，每天傍晚自动收集一组人的日报，汇总成一份，推到工作群，再归档到在线文档。 跑了 14 天。 今天我盯着它的运行记录表看，发现一件很怪的事： 1234automation_runs 表（近 14 天）  success=1   × 9      ← 状态表说：成功  success=0   × 2  ...  9 次”成功”。 然后我去翻产物——归档的文档，一份都没有。推送到群里的消息，一条都没有。 把执行记忆翻出来逐段对，14 段全部写着同一句话： 12## 2026-11-23 执行- 结果：**阻塞，未生成日报**（连续第十四次同一权限过期问题）。  九次”成功”，零份日报。 这篇想讲清楚的不是”这个任务失败了”，而是为什么我第一眼看状态表会得出完全相反的结论，以及后来怎么把这个洞补上。  第一步：先问”这一轮到底成没成”我原以为这件事很简单：跑没跑完、有没有报错，状态表里不是明明白白写着吗？ 先把这张表看明白： 12-- 运行记录表的结构PRAGMA table_info(automation...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/11/23/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-23-DB%E8%AE%B0%E4%BA%869%E6%AC%A1%E6%88%90%E5%8A%9F%E5%AE%9E%E9%99%850%E4%BB%BD%E6%97%A5%E6%8A%A5%EF%BC%9A%E8%87%AA%E5%8A%A8%E5%8C%96%E7%8A%B6%E6%80%81%E5%AD%97%E6%AE%B5%E7%9A%84%E4%B8%89%E7%A7%8D%E8%B0%8E/" title="【运维实战】DB 记了 9 次&quot;成功&quot;，实际 0 份日报：自动化状态字段的三种谎"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-23</div><div class="info-item-2">【运维实战】DB 记了 9 次&quot;成功&quot;，实际 0 份日报：自动化状态字段的三种谎</div></div><div class="info-2"><div class="info-item-1">14 天跑下来，状态表里有 9 天写着”成功”，实际一份都没生成我有一条定时任务，每天傍晚自动收集一组人的日报，汇总成一份，推到工作群，再归档到在线文档。 跑了 14 天。 今天我盯着它的运行记录表看，发现一件很怪的事： 1234automation_runs 表（近 14 天）  success=1   × 9      ← 状态表说：成功  success=0   × 2  ...  9 次”成功”。 然后我去翻产物——归档的文档，一份都没有。推送到群里的消息，一条都没有。 把执行记忆翻出来逐段对，14 段全部写着同一句话： 12## 2026-11-23 执行- 结果：**阻塞，未生成日报**（连续第十四次同一权限过期问题）。  九次”成功”，零份日报。 这篇想讲清楚的不是”这个任务失败了”，而是为什么我第一眼看状态表会得出完全相反的结论，以及后来怎么把这个洞补上。  第一步：先问”这一轮到底成没成”我原以为这件事很简单：跑没跑完、有没有报错，状态表里不是明明白白写着吗？ 先把这张表看明白： 12-- 运行记录表的结构PRAGMA table_info(automation...</div></div></div></a><a class="pagination-related" href="/2026/11/17/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-17-MySQL%E6%8A%A51045%E6%88%91%E6%9F%A5%E4%BA%868%E5%A4%A9%E5%AF%86%E7%A0%81%E4%BB%8E%E6%9D%A5%E5%B0%B1%E4%B8%8D%E6%98%AF%E5%8E%9F%E5%9B%A0/" title="【运维实战】MySQL 报 1045 我查了 8 天：密码从来就不是原因"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-17</div><div class="info-item-2">【运维实战】MySQL 报 1045 我查了 8 天：密码从来就不是原因</div></div><div class="info-2"><div class="info-item-1">一份待办清单，躺了 8 天8 天前，我在自己的运维待办清单里记下了这么一条：  【阻塞】测试机 MySQL root 登录不了 —— ERROR 1045，日志里没有 temporary password，数据目录已初始化，疑似是别人装的实例。  “疑似别人装的实例” —— 这句话我当时觉得挺合理，甚至有点兴奋：这不就是典型的”接手了一个环境，密码在别人手里”的经典场景吗？ 于是这条待办就一直在那儿挂着。每天看一眼，划掉，第二天再挂上。 直到昨晚，我在另一台机器上敲了一条几乎一样的命令，它报了个不一样的错： 1ERROR 1698 (28000): Access denied for user &#x27;root&#x27;@&#x27;localhost&#x27;  1045 和 1698，两个都是”Access denied”，但它们根本不是一回事。 那一刻我意识到：我可能不是在查密码问题，我是在查一个错误的问题。 于是当晚我做了件事——把三台机器的登录方式挨个试了一遍，试出一张表。这张表告诉我，那 8 天里我追的方向，从第一步就是错的。  一、排查过程1.1 先做最朴素...</div></div></div></a><a class="pagination-related" href="/2026/11/18/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-18-vmrun%E5%BC%80%E6%9C%BAexit0%E6%9C%BA%E5%99%A8%E5%8D%B4%E5%9C%A8%E5%8D%8A%E5%B0%8F%E6%97%B6%E5%90%8E%E9%9B%86%E4%BD%93%E7%8C%9D%E6%AD%BB%EF%BC%9AJobObject%E8%BF%9E%E5%9D%90/" title="【运维实战】vmrun 开机 exit 0，机器却在半小时后集体猝死：Job Object 连坐"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-18</div><div class="info-item-2">【运维实战】vmrun 开机 exit 0，机器却在半小时后集体猝死：Job Object 连坐</div></div><div class="info-2"><div class="info-item-1">三重验证全绿，然后第二天全灭昨晚我给自己的运维待办清单划掉了一条拖了八天的待办：四台实验虚拟机终于开机了。 用的是 VMware 自带的命令行工具，一条命令一台： 1vmrun -T ws start &quot;&lt;VMX文件绝对路径&gt;&quot; nogui  四条命令全部返回 exit 0，无输出即成功——按 VMware 的约定这就是成功。 我当时的验证做得很足，三重： 12345678# ① 进程在不在tasklist | grep -icE &quot;vmx.exe&quot;     # → 4# ② 网络通不通ping -n 1 -w 1500 192.168.100.133  # → 4/4 UP# ③ 能不能真的用ssh -o BatchMode=yes node-a &quot;hostname; uptime&quot;   # → 免密直连成功  绿灯。全绿。我还在日志里写下「连续八天全 DOWN 状态终结」，还挺得意。 然后今天晚上开工第一件事，机器又全 DOWN 了。 四台。一台不剩。vmx.exe 进程数为 0，四个 IP 全部 pin...</div></div></div></a><a class="pagination-related" href="/2026/11/22/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-22-%E6%89%B9%E9%87%8F%E6%94%B9%E4%BA%91%E7%AB%AF%E6%96%87%E6%A1%A3%E8%B8%A9%E4%BA%864%E4%B8%AA%E5%9D%91%EF%BC%9ACode%E5%9D%97%E8%A6%81%E6%88%90%E5%AF%B9%E5%88%A0%E6%8F%92%EF%BC%8Cgrep%E9%80%80%E5%87%BA%E7%A0%811%E6%96%AD%E4%BA%86%E9%AA%8C%E6%94%B6%E9%93%BE/" title="【运维实战】批量改云端文档踩了 4 个坑：Code 块要成对删插，grep 退出码 1 断了验收链"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-22</div><div class="info-item-2">【运维实战】批量改云端文档踩了 4 个坑：Code 块要成对删插，grep 退出码 1 断了验收链</div></div><div class="info-2"><div class="info-item-1">本地三分钟改完，云端同步却连踩四个坑今天干的事很具体：一份 300 多行的内容手册，我要把它里面 6 段「出图提示词」整体换风格（原来一套冷色科技范，要换成用户截图里那种浅色治愈系）。 本地是 Markdown 文件，Ctrl+H 替换三分钟搞定。 云端那份是富文本文档，存的是结构化块（标题、列表、表格、代码块），只能通过一套 action 接口改。于是：  改不动 —— 想用 update 改代码块内容，接口说没有这个选项； 返工一次 —— 我给新建的列表块手编了个 id，内容契约明令禁止； 被拒 —— 参数表里那一格改不了，服务端直接回 11607； 最阴的一个 —— 验收脚本跑到一半就断了，我却差点当成「跑完了」。  四个坑排成一列，看起来是四个独立问题，但拆开之后我发现它们背后是同一件事：往一个「别人也在改、你自己看不见最终状态」的东西上批量打写操作，怎么保证不写错、不写漏、不假装写对了。 下面按踩坑顺序逐个讲。  先把结论摆在这：四个坑速览   # 现象 根因 解法    1 改代码块内容，update 动作没反应 update 不能改块类型 &#x2F; 子块 &#x...</div></div></div></a><a class="pagination-related" href="/2026/10/19/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-10-19-VM%E9%85%8D%E4%BA%868GB%E5%86%85%E5%AD%98%EF%BC%8C%E5%AE%BF%E4%B8%BB%E6%9C%BA%E5%8D%B4%E5%8F%AA%E5%8D%A05.59GB/" title="【运维实战】VM 配了 8GB 内存，宿主机却只占 5.59GB，我才发现它偷跑了 3.8GB"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-19</div><div class="info-item-2">【运维实战】VM 配了 8GB 内存，宿主机却只占 5.59GB，我才发现它偷跑了 3.8GB</div></div><div class="info-2"><div class="info-item-1">一台”只用了一半”的虚拟机昨晚我发现那台练手用的 Ubuntu 虚拟机还在跑着——Get-CimInstance Win32_Process 里 vmware-vmx.exe 赫然在列，常驻内存 5.59 GB，是我这台机器上占用最高的进程。 第一反应是：还好我只开了 8GB 的 VM，没开三台，不然 31.8GB 的内存肯定不够用。 然后我顺手去翻 vmware.log，想看看它今天有没有什么异常。日志末尾全是些看不懂的 MemSched 记录，我本来打算关掉就走，余光扫到一行： 1MemSched: locked 1098019 target 2146595 balloon 0 0 1314858 swapped 1002206 0 allocd 0 512 state 0 100  swapped 1002206。 Linux 的内存页大小是 4096 字节，1002206 × 4KB ≈ 3.83 GB。 这台 8GB 的虚拟机里，有 3.83GB 已经被换出去了。 而宿主机任务管理器上，我只能看到它占了 5.59GB。 一个 8GB 的东西，只占了 5.59GB，差的那...</div></div></div></a><a class="pagination-related" href="/2026/10/20/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-10-20-VM%E6%98%8E%E6%98%8E%E5%9C%A8%E7%9D%A1%E8%A7%89%EF%BC%8C%E5%8D%B4%E6%AD%BB%E6%8A%B1%E7%9D%804GB%E5%86%85%E5%AD%98%E4%B8%8D%E8%BF%98/" title="【运维实战】VM 明明在睡觉，却死抱着 4GB 内存不还，根因是一个叫 minmempct 的地板"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-20</div><div class="info-item-2">【运维实战】VM 明明在睡觉，却死抱着 4GB 内存不还，根因是一个叫 minmempct 的地板</div></div><div class="info-2"><div class="info-item-1">昨天我写了一篇《VM 配了 8GB 内存，宿主机却只占 5.59GB，我才发现它偷跑了 3.8GB》。 写完当天晚上我就觉得自己哪里不对，于是今天把那个 MemSched 日志逐个字段拆开重算了一遍。 结论是：我昨天写错了。 那 3.8GB 不是宿主机在丢内存，是虚拟机自己关起门来在内部倒腾。而今天真正值得写下来的，是另一个完全不同的问题—— 这台虚拟机明明在睡觉，却死抱着 4.19GB 宿主机内存，一GB 都不肯还。  一、现象：一台”什么都没干”的机器，内存占用第一先摆数据。这台 VM 配了 8GB 内存（memsize = &quot;8192&quot;），宿主机构建之后一直开着没关。 看内存占用排名，vmware-vmx 稳坐第一： 12345678vmware-vmx                 4.15 GB   &lt;- 排第一Memory Compression         1.37 GBQQLive                     1.06 GBWorkBuddy                  0.82 GB微信开发者工具        ...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://cdn.jsdelivr.net/gh/sanshisanfight/sanshisanfight.github.io@main/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">小森</div><div class="author-info-description">安全 / AI / ICT 探索者 · 小森</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">37</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">107</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">7</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/sanshisanfight"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/sanshisanfight" target="_blank" title="GitHub"><i class="fab fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:sanshisanfight@gmail.com" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #4a7dbe;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">🎯 2026 目标：CTF / HCIE / AI 工具</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E-0-0-0-0%EF%BC%8C%E6%88%91%E5%8D%B4%E5%9C%A8%E4%B8%89%E5%A5%97%E8%BD%AF%E4%BB%B6%E9%87%8C%E6%89%BE%E9%94%99%E4%BA%86%E4%B8%89%E6%AC%A1%E5%87%B6%E6%89%8B"><span class="toc-number">1.</span> <span class="toc-text">广告域名返回 0.0.0.0，我却在三套软件里找错了三次凶手</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%B8%80%E8%BD%AE%EF%BC%9A%E7%9C%9F%E5%87%B6%E6%98%AF%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E7%9A%84-fake-ip%EF%BC%88%E9%94%99%EF%BC%89"><span class="toc-number">2.</span> <span class="toc-text">第一轮：真凶是代理软件的 fake-ip（错）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%BA%8C%E8%BD%AE%EF%BC%9A%E6%97%81%E8%B7%AF%E7%94%B1%E6%98%AF%E7%BA%AF%E9%99%AA%E8%B7%91%EF%BC%8C%E6%B5%81%E9%87%8F%E5%8E%8B%E6%A0%B9%E4%B8%8D%E7%BB%8F%E5%AE%83%EF%BC%88%E4%B9%9F%E9%94%99%EF%BC%89"><span class="toc-number">3.</span> <span class="toc-text">第二轮：旁路由是纯陪跑，流量压根不经它（也错）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%B8%89%E8%BD%AE%EF%BC%9A%E9%82%A3%E6%B5%81%E9%87%8F%E5%88%B0%E5%BA%95%E6%98%AF%E8%B0%81%E7%9A%84%EF%BC%88%E8%BF%98%E6%98%AF%E9%94%99%EF%BC%89"><span class="toc-number">4.</span> <span class="toc-text">第三轮：那流量到底是谁的（还是错）</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%9C%9F%E7%9B%B8%EF%BC%9A%E5%9B%9B%E5%B1%82%E5%8F%A0%E7%BD%97%E6%B1%89%EF%BC%8C%E6%88%91%E7%94%A8%E2%80%9DIP-%E6%AE%B5%E2%80%9D%E7%8C%9C%E5%BD%92%E5%B1%9E%E8%BF%9E%E9%94%99%E4%B8%A4%E6%AC%A1"><span class="toc-number">5.</span> <span class="toc-text">真相：四层叠罗汉，我用”IP 段”猜归属连错两次</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%AC%AC-1-%E6%AD%A5%EF%BC%9A%E5%AE%9A%E4%BD%8D%E7%BD%91%E5%8D%A1"><span class="toc-number">5.1.</span> <span class="toc-text">第 1 步：定位网卡</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%AC%AC-2-%E6%AD%A5%EF%BC%9A%E5%AE%9A%E4%BD%8D%E8%BF%9B%E7%A8%8B"><span class="toc-number">5.2.</span> <span class="toc-text">第 2 步：定位进程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%AC%AC-3-%E6%AD%A5%EF%BC%9A%E7%94%A8-conntrack-%E5%A4%8D%E6%A0%B8%E7%9C%9F%E5%AE%9E%E6%B5%81%E9%87%8F"><span class="toc-number">5.3.</span> <span class="toc-text">第 3 步：用 conntrack 复核真实流量</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%89%E6%AC%A1%E7%BB%93%E8%AE%BA%E5%AF%B9%E7%85%A7"><span class="toc-number">5.4.</span> <span class="toc-text">三次结论对照</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%A0%B9%E5%9B%A0%EF%BC%9Afake-ip-%E6%9C%BA%E5%88%B6%E4%B8%BA%E4%BB%80%E4%B9%88%E8%83%BD%E9%AA%97%E8%BF%87%E4%BD%A0%E7%9A%84%E6%8E%92%E6%9F%A5"><span class="toc-number">6.</span> <span class="toc-text">根因：fake-ip 机制为什么能骗过你的排查</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#fake-ip-%E5%9C%A8%E5%B9%B2%E4%BB%80%E4%B9%88"><span class="toc-number">6.1.</span> <span class="toc-text">fake-ip 在干什么</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%94%B1%E6%AD%A4%E6%8E%A8%E5%87%BA%E4%B8%89%E6%9D%A1%E7%A1%AC%E7%BB%93%E8%AE%BA"><span class="toc-number">6.2.</span> <span class="toc-text">由此推出三条硬结论</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88%E6%88%91%E4%BC%9A%E8%BF%9E%E9%94%99%E4%B8%A4%E6%AC%A1"><span class="toc-number">6.3.</span> <span class="toc-text">为什么我会连错两次</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%A7%A3%E5%86%B3%E6%96%B9%E5%BC%8F%EF%BC%9A%E4%B8%A4%E6%9D%A1%E9%93%81%E5%BE%8B-%E4%B8%80%E6%AE%B5%E5%8F%AF%E5%A4%8D%E5%88%B6%E7%9A%84%E9%AA%8C%E6%94%B6%E8%84%9A%E6%9C%AC"><span class="toc-number">7.</span> <span class="toc-text">解决方式：两条铁律 + 一段可复制的验收脚本</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%93%81%E5%BE%8B%E4%B8%80%EF%BC%9A%E6%B5%8B%E6%8B%A6%E6%88%AA%E5%BF%85%E9%A1%BB%E6%98%BE%E5%BC%8F%E6%8C%87%E5%AE%9A-DNS-%E6%9C%8D%E5%8A%A1%E5%99%A8"><span class="toc-number">7.1.</span> <span class="toc-text">铁律一：测拦截必须显式指定 DNS 服务器</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%93%81%E5%BE%8B%E4%BA%8C%EF%BC%9A%E5%BF%85%E9%A1%BB%E5%B8%A6%E9%98%B4%E6%80%A7%E5%AF%B9%E7%85%A7"><span class="toc-number">7.2.</span> <span class="toc-text">铁律二：必须带阴性对照</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%AA%8C%E6%94%B6%E8%84%9A%E6%9C%AC%EF%BC%88%E5%8F%AF%E7%9B%B4%E6%8E%A5%E5%A4%8D%E5%88%B6%E8%BF%90%E8%A1%8C%EF%BC%89"><span class="toc-number">7.3.</span> <span class="toc-text">验收脚本（可直接复制运行）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%A1%BA%E5%B8%A6%E8%AE%B0%E4%B8%80%E7%AC%94%EF%BC%9A%E6%B8%85%E5%8D%95%E6%98%AF%E6%80%8E%E4%B9%88%E6%90%9E%E5%AE%9A%E7%9A%84"><span class="toc-number">7.4.</span> <span class="toc-text">顺带记一笔：清单是怎么搞定的</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%A4%8D%E7%9B%98%E4%B8%8E%E5%BB%B6%E4%BC%B8%EF%BC%9A%E8%BF%99%E7%B1%BB%E5%9D%91%E4%BB%A5%E5%90%8E%E6%80%8E%E4%B9%88%E9%81%BF%E5%85%8D"><span class="toc-number">8.</span> <span class="toc-text">复盘与延伸：这类坑以后怎么避免</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E2%80%9C%E7%BB%93%E6%9E%9C%E5%AF%B9%E4%BA%86%E2%80%9D%E4%B8%8D%E7%AD%89%E4%BA%8E%E2%80%9D%E8%BF%87%E7%A8%8B%E5%AF%B9%E4%BA%86%E2%80%9D%EF%BC%8C%E7%AD%BE%E5%AD%97%E5%89%8D%E7%9C%8B%E8%AF%81%E6%8D%AE%E9%93%BE"><span class="toc-number">8.1.</span> <span class="toc-text">1. “结果对了”不等于”过程对了”，签字前看证据链</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E5%87%A1%E6%98%AF%E2%80%9D%E8%BF%99%E7%8E%A9%E6%84%8F%E8%A3%85%E4%BA%86%E5%B0%B1%E8%AF%A5%E8%83%BD%E7%94%A8%E2%80%9D%E7%9A%84%E7%BB%84%E4%BB%B6%EF%BC%8C%E5%85%88%E6%9F%A5%E5%AE%83%E5%88%B0%E5%BA%95%E8%B7%91%E8%B5%B7%E6%9D%A5%E6%B2%A1%E6%9C%89"><span class="toc-number">8.2.</span> <span class="toc-text">2. 凡是”这玩意装了就该能用”的组件，先查它到底跑起来没有</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#3-%E9%AA%8C%E6%94%B6%E8%84%9A%E6%9C%AC%E5%BF%85%E9%A1%BB%E8%87%AA%E5%B8%A6%E2%80%9D%E9%98%B4%E6%80%A7%E5%AF%B9%E7%85%A7%E2%80%9D"><span class="toc-number">8.3.</span> <span class="toc-text">3. 验收脚本必须自带”阴性对照”</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#4-%E7%9C%8B%E7%9C%9F%E5%AE%9E%E6%B5%81%E9%87%8F%EF%BC%8C%E5%88%AB%E7%9C%8B%E9%85%8D%E7%BD%AE%E6%8E%A8%E6%96%AD"><span class="toc-number">8.4.</span> <span class="toc-text">4. 看真实流量，别看配置推断</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BB%8A%E6%97%A5%E6%94%B6%E8%8E%B7"><span class="toc-number">9.</span> <span class="toc-text">今日收获</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/25/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-25-%E5%B9%BF%E5%91%8A%E5%9F%9F%E5%90%8D%E8%BF%94%E5%9B%9E0.0.0.0%EF%BC%8C%E5%87%B6%E6%89%8B%E5%8D%B4%E6%8A%93%E9%94%99%E4%BA%86%EF%BC%9A%E6%88%91%E8%BF%9E%E7%BF%BB%E4%B8%89%E6%AC%A1%E8%BD%A6/" title="【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车">【运维实战】广告域名返回 0.0.0.0，凶手却抓错了：我连翻三次车</a><time datetime="2026-11-25T15:20:00.000Z" title="发表于 2026-11-25 23:20:00">2026-11-25</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/23/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-23-DB%E8%AE%B0%E4%BA%869%E6%AC%A1%E6%88%90%E5%8A%9F%E5%AE%9E%E9%99%850%E4%BB%BD%E6%97%A5%E6%8A%A5%EF%BC%9A%E8%87%AA%E5%8A%A8%E5%8C%96%E7%8A%B6%E6%80%81%E5%AD%97%E6%AE%B5%E7%9A%84%E4%B8%89%E7%A7%8D%E8%B0%8E/" title="【运维实战】DB 记了 9 次&quot;成功&quot;，实际 0 份日报：自动化状态字段的三种谎">【运维实战】DB 记了 9 次&quot;成功&quot;，实际 0 份日报：自动化状态字段的三种谎</a><time datetime="2026-11-23T15:30:00.000Z" title="发表于 2026-11-23 23:30:00">2026-11-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/22/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-22-%E6%89%B9%E9%87%8F%E6%94%B9%E4%BA%91%E7%AB%AF%E6%96%87%E6%A1%A3%E8%B8%A9%E4%BA%864%E4%B8%AA%E5%9D%91%EF%BC%9ACode%E5%9D%97%E8%A6%81%E6%88%90%E5%AF%B9%E5%88%A0%E6%8F%92%EF%BC%8Cgrep%E9%80%80%E5%87%BA%E7%A0%811%E6%96%AD%E4%BA%86%E9%AA%8C%E6%94%B6%E9%93%BE/" title="【运维实战】批量改云端文档踩了 4 个坑：Code 块要成对删插，grep 退出码 1 断了验收链">【运维实战】批量改云端文档踩了 4 个坑：Code 块要成对删插，grep 退出码 1 断了验收链</a><time datetime="2026-11-22T15:20:00.000Z" title="发表于 2026-11-22 23:20:00">2026-11-22</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/18/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-18-vmrun%E5%BC%80%E6%9C%BAexit0%E6%9C%BA%E5%99%A8%E5%8D%B4%E5%9C%A8%E5%8D%8A%E5%B0%8F%E6%97%B6%E5%90%8E%E9%9B%86%E4%BD%93%E7%8C%9D%E6%AD%BB%EF%BC%9AJobObject%E8%BF%9E%E5%9D%90/" title="【运维实战】vmrun 开机 exit 0，机器却在半小时后集体猝死：Job Object 连坐">【运维实战】vmrun 开机 exit 0，机器却在半小时后集体猝死：Job Object 连坐</a><time datetime="2026-11-18T15:20:00.000Z" title="发表于 2026-11-18 23:20:00">2026-11-18</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2026/11/17/%E3%80%90%E8%BF%90%E7%BB%B4%E5%AE%9E%E6%88%98%E3%80%912026-11-17-MySQL%E6%8A%A51045%E6%88%91%E6%9F%A5%E4%BA%868%E5%A4%A9%E5%AF%86%E7%A0%81%E4%BB%8E%E6%9D%A5%E5%B0%B1%E4%B8%8D%E6%98%AF%E5%8E%9F%E5%9B%A0/" title="【运维实战】MySQL 报 1045 我查了 8 天：密码从来就不是原因">【运维实战】MySQL 报 1045 我查了 8 天：密码从来就不是原因</a><time datetime="2026-11-17T15:05:00.000Z" title="发表于 2026-11-17 23:05:00">2026-11-17</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2025 - 2026 By 小森</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 7.3.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.4.3</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"></div><canvas class="fireworks" mobile="true"></canvas><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/fireworks.min.js"></script><script id="canvas_nest" defer="defer" color="0,212,255" opacity="0.5" zIndex="-1" count="80" mobile="true" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-nest.min.js"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
